@@ -37,6 +37,7 @@ type Options struct {
 //
 // A missing key is reported before any network call is made.
 func Build(ctx context.Context, spec string, opts Options) (*Model, error) {
+	
 	kind, name, ok := strings.Cut(spec, ":")
 	if !ok || name == "" {
 		return nil, fmt.Errorf("model %q must be provider:model, for example anthropic:claude-sonnet-4-5", spec)

@@ -57,7 +57,14 @@ type Caller struct {
 	logger      *slog.Logger
 }
 
-func New(timing Timing, temperature TemperatureSource, options OptionsBuilder, classifier ErrorClassifier, logger *slog.Logger, usage UsageRecorder) *Caller {
+func New(
+	timing Timing,
+	temperature TemperatureSource,
+	options OptionsBuilder,
+	classifier ErrorClassifier,
+	logger *slog.Logger,
+	usage UsageRecorder,
+) *Caller {
 	return &Caller{
 		timing:      timing,
 		temperature: temperature,
@@ -71,8 +78,11 @@ func New(timing Timing, temperature TemperatureSource, options OptionsBuilder, c
 // Call returns a complete assistant message or an error. It retries
 // transient failures with a short backoff. It does not change msgs.
 func (c *Caller) Call(runCtx context.Context, m model.ToolCallingChatModel, msgs []*schema.Message, extra ...model.Option) (*schema.Message, error) {
+
 	var lastErr error
+
 	for attempt := range 1 + c.timing.RetryAttempts {
+
 		if attempt > 0 {
 			// Back off briefly so a flaky provider is not hammered.
 			select {
@@ -88,21 +98,26 @@ func (c *Caller) Call(runCtx context.Context, m model.ToolCallingChatModel, msgs
 		if err == nil && !isEmpty(msg) {
 			return msg, nil
 		}
+
 		if err == nil {
 			err = ErrEmptyResponse // no error and nothing useful: treat as transient
 		}
+
 		lastErr = err
 
 		if runCtx.Err() != nil || !c.classifier.IsTransient(err) {
 			return nil, err
 		}
 	}
+
 	return nil, lastErr
 }
 
 // attempt makes one call under the iteration timeout. It does not retry.
 func (c *Caller) attempt(runCtx context.Context, m model.ToolCallingChatModel, msgs []*schema.Message, extra ...model.Option) (*schema.Message, error) {
+
 	iterationCtx, cancel := c.iterationContext(runCtx)
+
 	defer cancel()
 
 	opts := append(c.options.Build(float32(c.temperature.Temperature())), extra...)
@@ -110,6 +125,7 @@ func (c *Caller) attempt(runCtx context.Context, m model.ToolCallingChatModel, m
 	if !c.timing.Streaming {
 		return m.Generate(iterationCtx, msgs, opts...)
 	}
+
 	return collectStream(iterationCtx, m, msgs, opts, c.timing.IdleChunkTimeout)
 }
 
@@ -121,14 +137,17 @@ func (c *Caller) attempt(runCtx context.Context, m model.ToolCallingChatModel, m
 // cancellation. It ends when the run ends or the iteration does (cancel is
 // deferred by attempt).
 func (c *Caller) iterationContext(runCtx context.Context) (context.Context, context.CancelFunc) {
+
 	if c.timing.IterationTimeout <= 0 {
 		return context.WithCancel(runCtx)
 	}
+
 	if !c.timing.DecoupleIterationTimeout {
 		return context.WithTimeout(runCtx, c.timing.IterationTimeout)
 	}
 
 	iterationCtx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), c.timing.IterationTimeout)
+
 	go func() {
 		select {
 		case <-runCtx.Done():
@@ -136,6 +155,7 @@ func (c *Caller) iterationContext(runCtx context.Context) (context.Context, cont
 		case <-iterationCtx.Done():
 		}
 	}()
+
 	return iterationCtx, cancel
 }
 

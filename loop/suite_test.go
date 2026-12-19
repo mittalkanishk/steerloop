@@ -61,6 +61,7 @@ func TestLoopSuite(t *testing.T) {
 // SetupTest gives each test a small, fast configuration: 10 iterations,
 // short timeouts, events streamed and Generate in place of Stream.
 func (s *LoopSuite) SetupTest() {
+	
 	s.cfg = loop.Config{
 		MaxIterations:    10,
 		StopCondition:    loop.StopOnNoToolFinish,
@@ -70,7 +71,9 @@ func (s *LoopSuite) SetupTest() {
 		StreamEvents:     true,
 		DisableStreaming: true,
 	}
+
 	s.exec = toolsAnswer(s.T(), resultFrom)
+	
 	s.logs = &captureHandler{level: slog.LevelInfo}
 }
 

@@ -38,7 +38,11 @@ type Recorder struct {
 }
 
 func NewRecorder(identity ModelIdentifier, cost CostEstimator, stopLabel string) *Recorder {
-	return &Recorder{identity: identity, cost: cost, stopLabel: stopLabel}
+	return &Recorder{
+		identity:  identity,
+		cost:      cost,
+		stopLabel: stopLabel,
+	}
 }
 
 func (r *Recorder) Record(t Turn) event.LLMTurnData {

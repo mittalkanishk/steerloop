@@ -45,7 +45,10 @@ type Run struct {
 }
 
 func New(settings Settings) *Run {
-	return &Run{status: Idle, settings: settings}
+	return &Run{
+		status:   Idle,
+		settings: settings,
+	}
 }
 
 // Begin moves Idle to Running with a copy of the starting messages. It

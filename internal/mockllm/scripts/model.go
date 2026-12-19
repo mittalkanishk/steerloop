@@ -55,7 +55,9 @@ type ScriptedModel struct {
 
 // NewScriptedModel returns a model that plays steps.
 func NewScriptedModel(steps ...Step) *ScriptedModel {
-	return &ScriptedModel{steps: steps}
+	return &ScriptedModel{
+		steps: steps,
+	}
 }
 
 func (m *ScriptedModel) record(msgs []*schema.Message, opts []model.Option) {
