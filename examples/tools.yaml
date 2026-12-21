@@ -30,3 +30,139 @@ tools:
       required: [path]
     command: ["mkdir", "-p", "--", "{{.path}}"]
     confirm: true
+
+  # Looking around. Read-only, so safe to run several at once.
+  - name: list_dir
+    description: List a directory with sizes and modification times. Use "." for the current directory.
+    parameters:
+      type: object
+      properties:
+        path: { type: string, description: Directory to list. }
+      required: [path]
+    command: ["ls", "-la", "--", "{{.path}}"]
+    max_output_bytes: 8000
+
+  - name: find_files
+    description: Find files under the current directory whose name matches a glob such as "*.go". The .git folder is skipped.
+    parameters:
+      type: object
+      properties:
+        name: { type: string, description: Glob matched against the file name. }
+      required: [name]
+    command: ["find", ".", "-type", "f", "-name", "{{.name}}", "-not", "-path", "./.git/*"]
+    timeout: 20s
+    max_output_bytes: 8000
+
+  - name: read_file
+    description: Read a whole file. Long files are cut off; use read_lines for a part of one.
+    parameters:
+      type: object
+      properties:
+        path: { type: string, description: File to read. }
+      required: [path]
+    command: ["cat", "--", "{{.path}}"]
+    max_output_bytes: 16000
+
+  - name: read_lines
+    description: Read a range of lines from a file, both ends included.
+    parameters:
+      type: object
+      properties:
+        path: { type: string, description: File to read. }
+        start: { type: integer, description: First line, from 1. }
+        end: { type: integer, description: Last line. }
+      required: [path, start, end]
+    # macOS sed does not take "--"; a path that starts with "-" is refused anyway.
+    command: ["sed", "-n", "{{.start}},{{.end}}p", "{{.path}}"]
+    max_output_bytes: 16000
+
+  # Git, read-only.
+  - name: git_status
+    description: Show the branch and the changed files of the git repository.
+    # Takes no arguments. The empty schema is spelled out because Ollama
+    # rejects a tool whose parameters have no "properties" object.
+    parameters:
+      type: object
+      properties: {}
+    command: ["git", "status", "--short", "--branch"]
+
+  - name: git_diff
+    description: Show uncommitted changes to a file or folder. Use "." for everything.
+    parameters:
+      type: object
+      properties:
+        path: { type: string, description: File or folder to diff. }
+      required: [path]
+    command: ["git", "--no-pager", "diff", "--", "{{.path}}"]
+    max_output_bytes: 16000
+
+  - name: git_log
+    description: Show the most recent commits, one line each.
+    parameters:
+      type: object
+      properties:
+        count: { type: integer, description: How many commits to show. }
+      required: [count]
+    command: ["git", "--no-pager", "log", "--oneline", "-n", "{{.count}}"]
+
+  # Slow tools. A failing test run exits non-zero, which the model sees as a
+  # tool error together with the output.
+  - name: go_test
+    description: Run the Go tests of a package pattern such as "./..." or "./loop/...". A failure is returned as an error with the test output.
+    parameters:
+      type: object
+      properties:
+        package: { type: string, description: Package pattern. }
+      required: [package]
+    command: ["go", "test", "{{.package}}"]
+    timeout: 3m
+    max_output_bytes: 16000
+
+  - name: go_vet
+    description: Run go vet on a package pattern such as "./...".
+    parameters:
+      type: object
+      properties:
+        package: { type: string, description: Package pattern. }
+      required: [package]
+    command: ["go", "vet", "{{.package}}"]
+    timeout: 2m
+    max_output_bytes: 16000
+
+  - name: wait_seconds
+    description: Wait for a number of seconds, at most 20, then return.
+    parameters:
+      type: object
+      properties:
+        seconds: { type: integer, description: How long to wait. }
+      required: [seconds]
+    command: ["sleep", "{{.seconds}}"]
+    timeout: 20s
+
+  # Tools that change something or reach outside. Each asks before it runs.
+  - name: write_file
+    description: Create a file or replace its whole content. Asks before it runs.
+    parameters:
+      type: object
+      properties:
+        path: { type: string, description: File to write. }
+        content: { type: string, description: The full new content. }
+      required: [path, content]
+    # No shell and no stdin, so the content travels as one argv element.
+    # Nothing after the -c script is read as an option, so a content that
+    # starts with "-" is safe.
+    command: ["python3", "-c", "import sys; open(sys.argv[1], 'w').write(sys.argv[2])", "{{.path}}", "{{.content}}"]
+    allow_flag_values: true
+    confirm: true
+
+  - name: fetch_url
+    description: Fetch an http or https URL and return the body. Asks before it runs.
+    parameters:
+      type: object
+      properties:
+        url: { type: string, description: The URL to fetch. }
+      required: [url]
+    command: ["curl", "-sSL", "--proto", "=http,https", "--max-time", "15", "--", "{{.url}}"]
+    timeout: 20s
+    max_output_bytes: 16000
+    confirm: true

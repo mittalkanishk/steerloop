@@ -68,11 +68,11 @@ type Deps struct {
 	Model            model.ToolCallingChatModel
 	Caller           ModelCaller
 	Tools            ToolDispatcher
+	Compactor        HistoryCompactor
 	Stop             StopPolicy
 	Finish           *Finisher
 	StopInstructions string
 	Inbox            Inbox
-	Compactor        HistoryCompactor
 	State            *state.Run
 	Emitter          *emitter.Emitter
 	Audit            *audit.Recorder
@@ -90,7 +90,9 @@ type Engine struct {
 }
 
 func New(d Deps) *Engine {
-	return &Engine{d: d}
+	return &Engine{
+		d: d,
+	}
 }
 
 // Run is the loop. loop.Loop.Start runs it as its own goroutine (1). Each
@@ -98,39 +100,49 @@ func New(d Deps) *Engine {
 // stream reader, 3: the iteration-timeout watcher); both end when that call
 // returns. Run always ends through Finisher.Close, which closes the event
 // channel.
-func (e *Engine) Run(ctx context.Context) {
-	defer e.d.Finish.Close()
+func (eng *Engine) Run(ctx context.Context) {
 
-	ctx, cancel := e.runContext(ctx)
+	defer eng.d.Finish.Close()
+
+	ctx, cancel := eng.runContext(ctx)
+
 	defer cancel()
 
-	for {
-		if reason, over := e.limitReached(ctx); over {
+	for { // This loop never ends.
+
+		if reason, over := eng.limitReached(ctx); over {
 			// The run did not finish, but its last reply is the best answer it has.
-			e.d.Finish.Done(reason, e.d.State.LastReply())
-			return
-		}
-		if e.d.Inbox.Drain(e) || e.d.Inbox.StopRequested() {
-			e.d.Finish.EndStopped()
+			eng.d.Finish.Done(reason, eng.d.State.LastReply())
 			return
 		}
 
-		t, ok := e.callModel(ctx)
+		// this is what helps the loop to steer in different directions.
+		if eng.d.Inbox.Drain(eng) || eng.d.Inbox.StopRequested() {
+			eng.d.Finish.EndStopped()
+			return
+		}
+
+		// Engine is actually calling the model.
+		turn, ok := eng.callModel(ctx)
 		if !ok {
 			return
 		}
 
 		var keepGoing bool
-		if len(t.reply.ToolCalls) > 0 {
-			keepGoing = e.handleToolCalls(ctx, t)
+
+		if len(turn.reply.ToolCalls) > 0 {
+			keepGoing = eng.handleToolCalls(ctx, turn)
 		} else {
-			keepGoing = e.handleText(ctx, t)
+			keepGoing = eng.handleText(ctx, turn)
 		}
+
 		if !keepGoing {
 			return
 		}
-		e.reviewIteration(ctx, t)
-		e.flushNotes()
+
+		eng.reviewIteration(ctx, turn)
+
+		eng.flushNotes()
 	}
 }
 
@@ -155,12 +167,15 @@ func (e *Engine) limitReached(ctx context.Context) (event.DoneReason, bool) {
 // handleToolCalls runs every tool the reply asks for. It returns false when
 // the run ended.
 func (e *Engine) handleToolCalls(ctx context.Context, t turn) bool {
+
 	if call, ok := e.d.Stop.FinishCall(t.reply); ok {
+
 		e.d.Emitter.Emit(event.ToolCallData{
 			ToolCallID: call.ID,
 			Name:       call.Function.Name,
 			Arguments:  call.Function.Arguments,
 		})
+
 		return e.finish(ctx, call.Function.Arguments, func(note string) {
 			// Keep the history valid: the finish call, answered by the review.
 			e.d.State.Append(&schema.Message{Role: schema.Assistant, Content: t.reply.Content, ToolCalls: []schema.ToolCall{call}})
@@ -169,16 +184,20 @@ func (e *Engine) handleToolCalls(ctx context.Context, t turn) bool {
 	}
 
 	e.d.State.Append(t.reply)
+
 	e.recordTurn(t)
 
 	ended := false
+
 	for _, tc := range t.reply.ToolCalls {
 		if !e.d.Tools.Dispatch(ctx, tc) {
 			ended = true
 			break
 		}
 	}
+
 	e.logTranscript(ctx, t.index)
+
 	return !ended
 }
 
@@ -209,19 +228,30 @@ func (e *Engine) handleText(ctx context.Context, t turn) bool {
 // message. A conversation that already has them, such as a resumed run, is
 // returned unchanged.
 func (e *Engine) Seed(messages []*schema.Message) []*schema.Message {
+	
 	text := e.d.StopInstructions
+	
 	if text == "" {
 		return messages
 	}
+
 	i := 0
+
 	for ; i < len(messages) && messages[i].Role == schema.System; i++ {
 		if messages[i].Content == text {
 			return messages
 		}
 	}
+
 	out := make([]*schema.Message, 0, len(messages)+1)
+
 	out = append(out, messages[:i]...)
-	out = append(out, &schema.Message{Role: schema.System, Content: text})
+
+	out = append(out, &schema.Message{
+		Role:    schema.System,
+		Content: text,
+	})
+
 	return append(out, messages[i:]...)
 }
 

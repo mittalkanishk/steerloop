@@ -38,6 +38,7 @@ func (m *ToolManifestExecutor) ExecuteTool(ctx context.Context, name string, arg
 	if !ok {
 		return "", fmt.Errorf("unknown tool %q", name)
 	}
+	
 	argv, err := t.Argv(arguments)
 	if err != nil {
 		return "", err
@@ -49,6 +50,7 @@ func (m *ToolManifestExecutor) ExecuteTool(ctx context.Context, name string, arg
 	out := &cappedBuffer{
 		limit: t.MaxOutputBytes,
 	}
+	
 	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...)
 	cmd.Dir = t.Workdir
 	cmd.Stdout = out

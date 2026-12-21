@@ -48,14 +48,20 @@ type rawTool struct {
 // command templates. Each template expands inside its own element, so an
 // argument value can never add an element or reach a shell.
 func (t *Tool) Argv(arguments string) ([]string, error) {
+
 	args := map[string]any{}
+
 	if strings.TrimSpace(arguments) != "" {
-		dec := json.NewDecoder(strings.NewReader(arguments))
-		dec.UseNumber()
-		if err := dec.Decode(&args); err != nil {
+
+		decoder := json.NewDecoder(strings.NewReader(arguments))
+
+		decoder.UseNumber()
+
+		if err := decoder.Decode(&args); err != nil {
 			return nil, fmt.Errorf("arguments are not a JSON object: %w", err)
 		}
 	}
+
 	if err := t.validate(args); err != nil {
 		return nil, err
 	}
@@ -63,26 +69,42 @@ func (t *Tool) Argv(arguments string) ([]string, error) {
 	// Every declared parameter is defined for the templates; an optional one
 	// that was not supplied expands to the empty string.
 	values := map[string]string{}
+
 	for name := range t.properties() {
 		values[name] = ""
 	}
+
 	for name, v := range args {
 		values[name] = stringify(v)
 	}
 
 	argv := make([]string, 0, len(t.templates))
+
 	for i, tmpl := range t.templates {
+		
 		var buf bytes.Buffer
+
 		if err := tmpl.Execute(&buf, values); err != nil {
 			return nil, fmt.Errorf("command element %d: %w", i+1, err)
 		}
+
 		rendered := buf.String()
+
 		templated := strings.Contains(t.Command[i], "{{")
-		if templated && !t.AllowFlagValues && strings.HasPrefix(strings.TrimSpace(t.Command[i]), "{{") && strings.HasPrefix(rendered, "-") {
+
+		if  templated &&
+			!t.AllowFlagValues &&
+			strings.HasPrefix(strings.TrimSpace(t.Command[i]), "{{") &&
+			strings.HasPrefix(rendered, "-") {
+
 			return nil, fmt.Errorf("argument %q starts with \"-\" and would be read as an option", rendered)
+		
 		}
+
 		argv = append(argv, rendered)
+		
 	}
+
 	return argv, nil
 }
 
@@ -113,15 +135,23 @@ func (t *Tool) validate(args map[string]any) error {
 
 // properties returns the declared parameter schemas by name.
 func (t *Tool) properties() map[string]map[string]any {
+	
 	out := map[string]map[string]any{}
+	
 	props, _ := t.Parameters["properties"].(map[string]any)
+	
 	for name, v := range props {
+		
 		if spec, ok := v.(map[string]any); ok {
+			
 			out[name] = spec
+
 		} else {
+			
 			out[name] = map[string]any{}
 		}
 	}
+
 	return out
 }
 

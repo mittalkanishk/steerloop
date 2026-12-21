@@ -75,12 +75,15 @@ func New(
 	executor ToolExecutor,
 	logger *slog.Logger,
 ) (*Loop, error) {
+	
 	if executor == nil {
 		return nil, errors.New("loop: tool executor not configured")
 	}
+
 	if llm == nil {
 		return nil, errors.New("loop: LLM not configured")
 	}
+
 	if logger == nil {
 		logger = defaults.DiscardLogger()
 	}
@@ -109,6 +112,7 @@ func New(
 	if cfg.EventSink != nil {
 		sink = cfg.EventSink
 	}
+
 	em := emitter.New(emitter.Options{
 		Buffer:       positiveOr(cfg.EventBuffer, defaultEventBuffer),
 		StreamEvents: cfg.StreamEvents,
@@ -117,17 +121,22 @@ func New(
 
 	// Controls, and the one way a run ends.
 	inbox := control.New(st)
+
 	finish := engine.NewFinisher(st, em, logger)
 
 	// Model calls: retries, timeouts, streaming.
 	var options modelcall.OptionsBuilder = defaults.TemperatureOnly{}
+	
 	if cfg.CallOptions != nil {
 		options = cfg.CallOptions
 	}
+
 	var classifier modelcall.ErrorClassifier = defaults.Classifier{}
+	
 	if cfg.ErrorClassifier != nil {
 		classifier = cfg.ErrorClassifier
 	}
+	
 	caller := modelcall.New(modelcall.Timing{
 		IterationTimeout:         cfg.IterationTimeout,
 		DecoupleIterationTimeout: !cfg.DisableIterationTimeoutDecoupling,
@@ -138,11 +147,13 @@ func New(
 
 	// Tool calls: the executor, or a pause handler for the tools that have one.
 	handlers := map[string]pause.Handler{}
+
 	for name, h := range cfg.Pauses {
 		if h != nil {
 			handlers[name] = h
 		}
 	}
+
 	dispatcher := dispatch.New(dispatch.Deps{
 		Executor: executor,
 		Handlers: handlers,
@@ -158,6 +169,7 @@ func New(
 
 	// The stop condition, decided once.
 	stop := stopPolicy(cfg)
+
 	reviewer, err := reflectionPolicy(cfg, caller, base)
 	if err != nil {
 		return nil, fmt.Errorf("loop: %w", err)
@@ -165,10 +177,13 @@ func New(
 
 	// Audit records of each turn.
 	var identity audit.ModelIdentifier = defaults.NoIdentity{}
+	
 	if cfg.ModelIdentity != nil {
 		identity = cfg.ModelIdentity
 	}
+
 	var cost audit.CostEstimator = defaults.ZeroCost{}
+	
 	if cfg.CostEstimator != nil {
 		cost = cfg.CostEstimator
 	}
