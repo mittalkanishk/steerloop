@@ -31,6 +31,7 @@ import (
 	stopPolicy "github.com/mittalkanishk/steerloop/loop/internal/stopping_policy"
 	"github.com/mittalkanishk/steerloop/loop/internal/transcript"
 	"github.com/mittalkanishk/steerloop/loop/pause"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 	"go.uber.org/zap/zaptest/observer"
 )
@@ -39,20 +40,23 @@ import (
 // which lives in an internal package and needs 16 dependencies.
 // Will the test call Run directly, or reach it another away.
 
-// With the real caller, dispatcher, state and emitter it's an integration test of the engine. With the the live Anthropic model it's closer to an end to end test. 
-// To note - claude says we can't mock the state, emitter, audit , transcript and finish. 
+// With the real caller, dispatcher, state and emitter it's an integration test of the engine. With the the live Anthropic model it's closer to an end to end test.
+// To note - claude says we can't mock the state, emitter, audit , transcript and finish.
 
 type EngineRunTestSuite struct {
 	suite.Suite
 	Model            model.ToolCallingChatModel
 	modelCaller      *modelcaller.Caller
 	ToolDispatcher   *dispatcher.Dispatcher
+	ToolExecutor     *mockToolExec.ToolExecutor
 	HistoryCompactor *HistoryCompactor
 	Inbox            *control.Inbox
 	runState         *state.Run
 	logger           *slog.Logger
 	emitterSink      *Sink
+	emitter          *emitter.Emitter
 	loggerObserver   *observer.ObservedLogs
+	Finisher         *engine.Finisher
 
 	// policy - they decide what the engine does next
 	StopPolicy engine.StopPolicy
@@ -61,6 +65,9 @@ type EngineRunTestSuite struct {
 	// Record - details about a run , do not change it.
 	Auditor    *audit.Recorder
 	Transcript *transcript.Logger
+
+	// system under test i.e. the engine
+	Engine engine.Engine
 }
 
 // before any of the tests are invoked.
@@ -73,16 +80,25 @@ func (s *EngineRunTestSuite) SetupSuite() {
 
 	s.logger = slog.New(slog.NewTextHandler(os.Stderr, nil)) // we can't use hassle-go because this repo is opensource.
 
-	anthropicModel, err := provider.Build(context.Background(), "anthropic:claude-opus-5-5", provider.Options{Getenv: os.Getenv})
+	// scripted model
+	scripted_model := scripts.NewScriptedModel(
+		scripts.Step{ToolCalls: []schema.ToolCall{scripts.ToolCall("call_1", "upper", `{"text":"hello"}`)}},
+		scripts.Step{Content: "The tool returned HELLO."},
+	)
+
+	// Live model
+	_, err = provider.Build(context.Background(), "anthropic:claude-opus-5-5", provider.Options{Getenv: os.Getenv})
 	s.Require().NoError(err)
 
-	s.emitterSink = &Sink{}
-
-	s.Model = anthropicModel.Chat // real live model we could also use a scripted model to save api credits...
+	s.Model = scripted_model // real live model we could also use a scripted model to save api credits...
 
 	s.runState = buildRunState()
 
+	s.emitter = s.buildEventEmitter()
+
 	s.modelCaller = buildModelCaller(s.runState, s.logger, loopConfig)
+
+	s.ToolExecutor = mockToolExec.NewToolExecutor(s.T())
 
 	s.ToolDispatcher = s.buildToolDispatcher(s.runState, s.emitterSink, s.Model, s.modelCaller, s.logger)
 
@@ -97,6 +113,30 @@ func (s *EngineRunTestSuite) SetupSuite() {
 	s.Auditor = audit.NewRecorder(defaults.NoIdentity{}, defaults.ZeroCost{}, s.StopPolicy.Label()) // right now the stop label is fixed.
 
 	s.Transcript = transcript.New(s.logger, slog.LevelInfo) // again level is hardcoded also why have we named logger as transcript ?
+
+	s.Finisher = engine.NewFinisher(s.runState, s.emitter, s.logger)
+
+	engineDeps := engine.Deps{
+		Model:            s.Model,
+		Caller:           s.modelCaller,
+		Tools:            s.ToolDispatcher,
+		Compactor:        s.HistoryCompactor,
+		Stop:             s.StopPolicy,
+		Inbox:            s.Inbox,
+		State:            s.runState,
+		Emitter:          s.emitter,
+		Audit:            s.Auditor,
+		Transcript:       s.Transcript,
+		Logger:           s.logger,
+		Reviewer:         s.Reviewer,
+		Finish:           s.Finisher,
+		TotalTimeout:     60 * time.Second,
+		MaxReopens:       12,
+		StopInstructions: "",
+	}
+
+	s.Engine = *engine.New(engineDeps)
+
 }
 
 func TestEngineSuite(t *testing.T) {
@@ -117,9 +157,39 @@ func (s *EngineRunTestSuite) TestAnthropicModelCalling() {
 		},
 	}
 
-	response, err := s.modelCaller.Call(context.Background(), s.Model, msgs)
+	_, err := s.modelCaller.Call(context.Background(), s.Model, msgs)
 	s.NoError(err)
-	s.T().Log("the response is :", response)
+	// s.T().Log("the response is :", response)
+}
+
+func (s *EngineRunTestSuite) TestEngineRunMaxIterations() {
+	// First we need to seed the messages to the engine and as we learned we must seed the run state from where the model call
+	// pulls in the messages
+	// So the step is runstate.begin()
+
+	msgs := []*schema.Message{
+		{
+			Role:    schema.User,
+			Content: "give me the upper case for hello",
+		},
+	}
+
+	beginned := s.runState.Begin(msgs) // so the run state has initialized with our messages
+	s.Require().Equal(true, beginned)
+
+	s.ToolExecutor.EXPECT().ExecuteTool(
+		mock.Anything, // this is a hack need to understand more. 
+		"upper",
+		"{\"text\":\"hello\"}").Return("HELLO", nil)
+
+	s.Engine.Run(context.Background())
+
+	doneEvent, done := s.runState.Result() // run state is private but has getters and setters
+	_ = s.runState.Messages()
+	// s.T().Logf("\n the message history is:%v \n", messages)
+	s.Require().Equal(event.ReasonFinished, doneEvent.Reason)
+	s.Require().Equal(2, doneEvent.Iterations)
+	s.Require().Equal(true, done)
 
 }
 
@@ -196,9 +266,17 @@ func (sk *Sink) Write(evt event.Event) {
 	sk.events = append(sk.events, evt)
 }
 
-func (s *EngineRunTestSuite) buildToolDispatcher(runState *runState.Run, Sink *Sink, llm model.ToolCallingChatModel, modelCaller *modelcaller.Caller, logger *slog.Logger) *dispatch.Dispatcher {
+func (s *EngineRunTestSuite) buildEventEmitter() *emitter.Emitter {
+	s.emitterSink = &Sink{}
 
-	toolExec := mockToolExec.NewToolExecutor(s.T())
+	return emitter.New(emitter.Options{
+		Buffer:       64,
+		StreamEvents: false,
+		DoneGrace:    5 * time.Second,
+	}, s.emitterSink, s.runState, s.runState, s.logger)
+}
+
+func (s *EngineRunTestSuite) buildToolDispatcher(runState *runState.Run, Sink *Sink, llm model.ToolCallingChatModel, modelCaller *modelcaller.Caller, logger *slog.Logger) *dispatch.Dispatcher {
 
 	pauseHandlers := map[string]pause.Handler{}
 
@@ -216,7 +294,7 @@ func (s *EngineRunTestSuite) buildToolDispatcher(runState *runState.Run, Sink *S
 	s.Require().NoError(err)
 
 	toolDispatcher := dispatch.New(dispatch.Deps{ // Has a solvable design smell !
-		Executor: toolExec,
+		Executor: s.ToolExecutor,
 		Handlers: pauseHandlers,
 		Emitter:  em,
 		History:  runState,

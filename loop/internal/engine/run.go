@@ -105,10 +105,10 @@ func (eng *Engine) Run(ctx context.Context) {
 	defer eng.d.Finish.Close()
 
 	ctx, cancel := eng.runContext(ctx)
-	
+
 	defer cancel()
 
-	for {  // This loop never ends. 
+	for { // This loop never ends.
 
 		if reason, over := eng.limitReached(ctx); over {
 			// The run did not finish, but its last reply is the best answer it has.
@@ -122,7 +122,7 @@ func (eng *Engine) Run(ctx context.Context) {
 			return
 		}
 
-		// Engine is actually calling the model. 
+		// Engine is actually calling the model.
 		turn, ok := eng.callModel(ctx)
 		if !ok {
 			return
@@ -167,9 +167,9 @@ func (e *Engine) limitReached(ctx context.Context) (event.DoneReason, bool) {
 // handleToolCalls runs every tool the reply asks for. It returns false when
 // the run ended.
 func (e *Engine) handleToolCalls(ctx context.Context, t turn) bool {
-	
+
 	if call, ok := e.d.Stop.FinishCall(t.reply); ok {
-		
+
 		e.d.Emitter.Emit(event.ToolCallData{
 			ToolCallID: call.ID,
 			Name:       call.Function.Name,
@@ -228,19 +228,30 @@ func (e *Engine) handleText(ctx context.Context, t turn) bool {
 // message. A conversation that already has them, such as a resumed run, is
 // returned unchanged.
 func (e *Engine) Seed(messages []*schema.Message) []*schema.Message {
+	
 	text := e.d.StopInstructions
+	
 	if text == "" {
 		return messages
 	}
+
 	i := 0
+
 	for ; i < len(messages) && messages[i].Role == schema.System; i++ {
 		if messages[i].Content == text {
 			return messages
 		}
 	}
+
 	out := make([]*schema.Message, 0, len(messages)+1)
+
 	out = append(out, messages[:i]...)
-	out = append(out, &schema.Message{Role: schema.System, Content: text})
+
+	out = append(out, &schema.Message{
+		Role:    schema.System,
+		Content: text,
+	})
+
 	return append(out, messages[i:]...)
 }
 
